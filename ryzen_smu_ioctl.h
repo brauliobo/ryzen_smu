@@ -11,13 +11,14 @@ enum ryzen_smu_transaction_kind {
     RYZEN_SMU_HSMP = 2,
     RYZEN_SMU_SMN_READ = 3,
     RYZEN_SMU_SMN_WRITE = 4,
+    RYZEN_SMU_MSR_READ = 5,
 };
 
 struct ryzen_smu_transaction {
     __u32 kind;
-    __u32 selector; /* mailbox opcode or SMN address */
+    __u32 selector; /* mailbox opcode, SMN address, or MSR index */
     __u32 status;   /* output: SMU return value */
-    __u32 args[6];  /* SMN uses args[0] */
+    __u32 args[6];  /* SMN uses args[0]; MSR_READ returns low32 in args[0], high32 in args[1] */
 };
 
 #define RYZEN_SMU_TRANSACTION _IOWR(0xb7, 0, struct ryzen_smu_transaction)

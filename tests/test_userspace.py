@@ -65,10 +65,10 @@ class UserspaceTests(unittest.TestCase):
             line for line in (ROOT / "lib/libsmu.h").read_text().splitlines()
             if line.startswith("#define LIBSMU_SUPPORTED_DRIVER_VERSION")
         ))
-        for version in ("0.1.7\n", "0.2.0\n", "0.2.2\n", "0.3.0\n", "0.3.5\n", "0.4.0\n", "0.4.1\n", "0.4.2\n"):
+        for version in ("0.1.7\n", "0.2.0\n", "0.2.2\n", "0.3.0\n", "0.3.5\n", "0.4.0\n", "0.4.1\n", "0.4.2\n", "0.5.0\n"):
             with self.subTest(version=version):
                 self.lib_case("version", version)
-        self.lib_case("unsupported", "0.5.0\n")
+        self.lib_case("unsupported", "0.6.0\n")
         self.lib_case("malformed", "0.3.0x\n")
 
     def test_partial_initialization_closes_descriptors(self):
@@ -137,6 +137,8 @@ class UserspaceTests(unittest.TestCase):
             (smu, "static enum smu_return_val smu_transfer_pm_table_with_retry("),
             (smu, "enum smu_return_val smu_read_pm_table("),
             (drv, "static bool smu_is_umc_readonly_addr("),
+            (drv, "static bool smu_is_thm_readonly_addr("),
+            (drv, "static bool smu_is_pstate_readonly_msr("),
             (drv, "static bool smu_is_readonly_transaction("),
             (drv, "static int ryzen_smu_aod_eval_ioctl("),
             (drv, "static long transaction_ioctl("),

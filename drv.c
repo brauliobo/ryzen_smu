@@ -24,6 +24,12 @@
 #include <linux/capability.h>
 #if defined(__KERNEL__)
 #include <linux/kconfig.h>
+#include <asm/msr.h>
+#if LINUX_VERSION_CODE >= KERNEL_VERSION(6, 16, 0)
+#define ryzen_smu_rdmsr_safe(msr, val) rdmsrq_safe((msr), (val))
+#else
+#define ryzen_smu_rdmsr_safe(msr, val) rdmsrl_safe((msr), (val))
+#endif
 #if IS_REACHABLE(CONFIG_ACPI_WMI)
 #include <linux/acpi.h>
 #endif
@@ -38,7 +44,7 @@
 
 MODULE_AUTHOR("Leonardo Gates <leogatesx9r@protonmail.com>");
 MODULE_DESCRIPTION("AMD Ryzen SMU Command Driver");
-MODULE_VERSION("0.4.2");
+MODULE_VERSION("0.5.0");
 MODULE_LICENSE("GPL");
 
 #define PCI_DEVICE_ID_AMD_17H_ROOT          0x1450
@@ -122,9 +128,10 @@ static int transaction_open(struct inode *inode, struct file *file) {
     return ret;
 }
 
-/* Allowlist of verified, strictly read-only SMU getter opcodes per codename
- * and read-only DRAM UMC configuration/timing SMN registers permitted on an
- * O_RDONLY /dev/ryzen_smu descriptor without CAP_SYS_ADMIN. */
+/* Allowlist of verified, strictly read-only SMU getter opcodes per codename,
+ * read-only DRAM UMC & thermal/PROCHOT SMN registers, and read-only P-state
+ * status MSRs permitted on an O_RDONLY /dev/ryzen_smu descriptor without
+ * CAP_SYS_ADMIN. */
 static bool smu_is_umc_readonly_addr(u32 addr) {
     u32 ch = addr >> 20;
     u32 reg = addr & 0x000FFFFFU;
@@ -135,6 +142,19 @@ static bool smu_is_umc_readonly_addr(u32 addr) {
            reg == 0x50D6CU || reg == 0x50DF0U || reg == 0x50DF4U;
 }
 
+static bool smu_is_thm_readonly_addr(u32 addr) {
+    return addr == 0x00059800U || /* THM_TCON_CUR_TMP (raw Tctl/Tdie) */
+           addr == 0x00059804U || /* THM_TCON_HTC (bit 4 = HtcAct) */
+           addr == 0x00059810U;   /* THM_TCON_PROCHOT (bit 31 = active-low PROCHOT_L) */
+}
+
+static bool smu_is_pstate_readonly_msr(u32 msr) {
+    return msr == 0xC0010015U || /* MSR_HWCR (bit 25 = CpbDis) */
+           msr == 0xC0010061U || /* MSR_PSTATE_CUR_LIM */
+           msr == 0xC0010062U || /* MSR_PSTATE_CTL */
+           msr == 0xC0010063U;   /* MSR_PSTATE_STAT */
+}
+
 static bool smu_is_readonly_transaction(enum smu_processor_codename codename,
                                         const struct ryzen_smu_transaction *tx) {
     u32 op = tx->selector;
@@ -143,7 +163,10 @@ static bool smu_is_readonly_transaction(enum smu_processor_codename codename,
         return false;
 
     if (tx->kind == RYZEN_SMU_SMN_READ)
-        return smu_is_umc_readonly_addr(op);
+        return smu_is_umc_readonly_addr(op) || smu_is_thm_readonly_addr(op);
+
+    if (tx->kind == RYZEN_SMU_MSR_READ)
+        return smu_is_pstate_readonly_msr(op);
 
     if (tx->kind == RYZEN_SMU_RSMU) {
         if (op == 0x01 || op == 0x02) /* TestMessage, GetSmuVersion */
@@ -435,6 +458,21 @@ static long transaction_ioctl(struct file *file, unsigned int command, unsigned 
         break;
     case RYZEN_SMU_SMN_WRITE:
         tx.status = smu_write_address(g_driver.device, tx.selector, tx.args[0]);
+        break;
+    case RYZEN_SMU_MSR_READ:
+        if (!smu_is_pstate_readonly_msr(tx.selector)) {
+            ret = -EINVAL;
+        } else {
+            u64 msr_val = 0;
+
+            if (ryzen_smu_rdmsr_safe(tx.selector, &msr_val) == 0) {
+                tx.args[0] = (u32)msr_val;
+                tx.args[1] = (u32)(msr_val >> 32);
+                tx.status = SMU_Return_OK;
+            } else {
+                tx.status = SMU_Return_Failed;
+            }
+        }
         break;
     default:
         ret = -EINVAL;

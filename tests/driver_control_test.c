@@ -89,6 +89,26 @@ static int kstrtouint(const char *text, int base, unsigned int *out) {
     return *end ? -EINVAL : 0;
 }
 
+static int ryzen_smu_rdmsr_safe(u32 msr, u64 *val) {
+    if (msr == 0xC0010015U) {
+        *val = 0ULL; /* CpbDis=0 (boost enabled) */
+        return 0;
+    }
+    if (msr == 0xC0010061U) {
+        *val = 0x22ULL; /* PstateMaxVal=2, CurPstateLimit=2 */
+        return 0;
+    }
+    if (msr == 0xC0010062U) {
+        *val = 0x00ULL; /* PstateCmd=0 (OS requested P0) */
+        return 0;
+    }
+    if (msr == 0xC0010063U) {
+        *val = 0x02ULL; /* CurPstate=2 */
+        return 0;
+    }
+    return -EIO;
+}
+
 enum smu_return_val smu_read_address(struct pci_dev *dev, u32 addr, u32 *out) {
     (void)dev;
     if (fail_pci && addr == 12)
@@ -347,6 +367,32 @@ int main(void) {
         tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_READ, .selector = 0x00150D6C };
         assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
         tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_READ, .selector = 0x00C50204 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == -EPERM);
+        /* Thermal / PROCHOT SMN registers allowed read-only unprivileged; neighbors denied. */
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_READ, .selector = 0x00059800 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_READ, .selector = 0x00059804 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_READ, .selector = 0x00059810 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_READ, .selector = 0x00059814 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == -EPERM);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_WRITE, .selector = 0x00059810 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == -EPERM);
+        /* P-state limit/status & HWCR MSRs allowed read-only unprivileged; arbitrary MSRs denied. */
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_MSR_READ, .selector = 0xC0010015 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
+        assert(tx.status == SMU_Return_OK && tx.args[0] == 0x00 && tx.args[1] == 0);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_MSR_READ, .selector = 0xC0010061 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
+        assert(tx.status == SMU_Return_OK && tx.args[0] == 0x22 && tx.args[1] == 0);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_MSR_READ, .selector = 0xC0010062 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
+        assert(tx.status == SMU_Return_OK && tx.args[0] == 0x00 && tx.args[1] == 0);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_MSR_READ, .selector = 0xC0010063 };
+        assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == 0);
+        assert(tx.status == SMU_Return_OK && tx.args[0] == 0x02 && tx.args[1] == 0);
+        tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_MSR_READ, .selector = 0xC0010064 };
         assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == -EPERM);
         tx = (struct ryzen_smu_transaction){ .kind = RYZEN_SMU_SMN_WRITE, .selector = 0x00050204 };
         assert(transaction_ioctl(&ro_file, RYZEN_SMU_TRANSACTION, (unsigned long)&tx) == -EPERM);

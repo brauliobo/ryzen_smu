@@ -18,7 +18,9 @@ Complete technical reference for the `/dev/ryzen_smu` transaction `ioctl`, the `
 ### Unprivileged `O_RDONLY` Getter Allowlist (`drv.c`)
 
 When a process opens `/dev/ryzen_smu` without both `FMODE_WRITE` and `CAP_SYS_ADMIN`, `smu_is_readonly_transaction()` ([`drv.c`](../drv.c)) denies:
-- All `RYZEN_SMU_SMN_READ`, `RYZEN_SMU_SMN_WRITE`, and `RYZEN_SMU_HSMP` transactions
+- All `RYZEN_SMU_SMN_WRITE` and `RYZEN_SMU_HSMP` transactions
+- Any `RYZEN_SMU_SMN_READ` outside the allowlisted DRAM UMC configuration/timing registers (`ch < 12`, `0x50000`–`0x505FF`, `0x50D6C`, `0x50DF0`, `0x50DF4`) and thermal/PROCHOT status registers (`0x00059800` `THM_TCON_CUR_TMP`, `0x00059804` `THM_TCON_HTC`, `0x00059810` `THM_TCON_PROCHOT`)
+- Any `RYZEN_SMU_MSR_READ` outside the allowlisted read-only P-state / boost status MSRs (`0xC0010015` `MSR_HWCR`, `0xC0010061` `MSR_PSTATE_CUR_LIM`, `0xC0010062` `MSR_PSTATE_CTL`, `0xC0010063` `MSR_PSTATE_STAT`)
 - Any unrecognized codename (`CODENAME_UNDEFINED` or out of range)
 - All MP1 calls on platforms without an MP1 mailbox (`Shimada Peak`, `Cyan Skillfish`)
 - Every mutating or unverified opcode (`-EPERM`)
@@ -58,13 +60,14 @@ enum ryzen_smu_transaction_kind {
     RYZEN_SMU_HSMP      = 2,
     RYZEN_SMU_SMN_READ  = 3,
     RYZEN_SMU_SMN_WRITE = 4,
+    RYZEN_SMU_MSR_READ  = 5,
 };
 
 struct ryzen_smu_transaction {
     __u32 kind;
-    __u32 selector; /* mailbox opcode or 32-bit SMN address */
+    __u32 selector; /* mailbox opcode, 32-bit SMN address, or MSR index */
     __u32 status;   /* output: enum smu_return_val (0x01 == OK) */
-    __u32 args[6];  /* SMN read/write uses args[0] */
+    __u32 args[6];  /* SMN uses args[0]; MSR_READ returns low32 in args[0], high32 in args[1] */
 };
 
 #define RYZEN_SMU_TRANSACTION _IOWR(0xb7, 0, struct ryzen_smu_transaction)
@@ -126,7 +129,7 @@ All binary files use **host (little-endian)** byte order.
 
 | Attribute | Mode | Encoding | Description |
 | :--- | :---: | :--- | :--- |
-| `drv_version` | `0444` | ASCII (`"0.4.2\n"`) | Kernel module version string. |
+| `drv_version` | `0444` | ASCII (`"0.5.0\n"`) | Kernel module version string. |
 | `version` | `0444` | ASCII (`"98.79.0\n"`) | SMU firmware version (queried from MP1, or RSMU when `mp1_if_version == 5`). No `"SMU v"` prefix. |
 | `mp1_if_version` | `0444` | ASCII (`"0\n"`–`"5\n"`) | MP1 interface version: `0`=v9, `1`=v10, `2`=v11, `3`=v12, `4`=v13, `5`=disabled/undefined (`IF_VERSION_COUNT`). |
 | `codename` | `0444` | ASCII (`"00\n"`–`"28\n"`) | Zero-padded 2-digit decimal index into `enum smu_processor_codename` ([Hardware Matrix](HARDWARE_MATRIX.md)). |
